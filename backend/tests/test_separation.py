@@ -6,7 +6,28 @@ import wave
 import pytest
 
 from app.storage import STEM_NAMES
-from app.worker.separation import ProgressTracker, compute_progress, separate_file
+from app.worker.separation import ProgressTracker, compute_progress, separate_file, verify_device
+
+
+def test_verify_device_cuda_unavailable_raises(monkeypatch):
+    from types import SimpleNamespace
+
+    fake_torch = SimpleNamespace(
+        cuda=SimpleNamespace(is_available=lambda: False, get_device_name=lambda idx: "none")
+    )
+    monkeypatch.setitem(sys.modules, "torch", fake_torch)
+    with pytest.raises(RuntimeError, match="CUDA is not available"):
+        verify_device("cuda")
+
+
+def test_verify_device_cpu_ok(monkeypatch):
+    from types import SimpleNamespace
+
+    fake_torch = SimpleNamespace(
+        cuda=SimpleNamespace(is_available=lambda: False, get_device_name=lambda idx: "none")
+    )
+    monkeypatch.setitem(sys.modules, "torch", fake_torch)
+    assert verify_device("cpu") == (False, None)
 
 
 def test_compute_progress_single_model():

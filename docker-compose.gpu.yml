@@ -1,0 +1,17 @@
+services:
+  worker:
+    build:
+      context: ./backend
+      target: worker
+      args:
+        # Для RTX 50-серии (Blackwell) при необходимости замените на cu128
+        TORCH_INDEX: https://download.pytorch.org/whl/cu126
+    environment:
+      DEMUCS_DEVICE: cuda
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]

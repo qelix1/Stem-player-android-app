@@ -10,7 +10,7 @@ from app.storage import STEM_NAMES
 logger = logging.getLogger(__name__)
 
 _separator = None
-_separator_key: tuple[str, str] | None = None
+_separator_key: tuple[str, str, int | None] | None = None
 
 
 def compute_progress(info: dict[str, Any]) -> int:
@@ -56,7 +56,26 @@ class ProgressTracker:
             self._on_progress(value)
 
 
-def get_separator(model: str, device: str):
+def verify_device(device: str) -> tuple[bool, str | None]:
+    """Проверяет доступность CUDA и логирует устройство воркера."""
+    import torch
+
+    cuda_available = torch.cuda.is_available()
+    gpu_name = torch.cuda.get_device_name(0) if cuda_available else None
+    logger.info(
+        "Worker device check: demucs_device=%s, cuda_available=%s, gpu=%s",
+        device,
+        cuda_available,
+        gpu_name or "none",
+    )
+    if device.startswith("cuda") and not cuda_available:
+        raise RuntimeError(
+            f"Requested DEMUCS_DEVICE={device!r}, but CUDA is not available"
+        )
+    return cuda_available, gpu_name
+
+
+def get_separator(model: str, device: str, segment: int | None = None):
     """Ленивая загрузка модели: один экземпляр на процесс воркера.
 
     Импорты torch и demucs выполняются внутри функции, чтобы процесс API
@@ -64,23 +83,34 @@ def get_separator(model: str, device: str):
     """
     global _separator, _separator_key
 
-    import torch
     import demucs.api
 
-    cuda_available = torch.cuda.is_available()
-    if device.startswith("cuda") and not cuda_available:
-        raise RuntimeError(
-            f"Requested DEMUCS_DEVICE={device!r}, but CUDA is not available"
-        )
+    cuda_available, gpu_name = verify_device(device)
 
-    key = (model, device)
+    key = (model, device, segment)
     if _separator is None or _separator_key != key:
         if cuda_available and device.startswith("cuda"):
-            gpu_name = torch.cuda.get_device_name(0)
-            logger.info("Loading Demucs model=%s on %s (%s)", model, device, gpu_name)
+            logger.info(
+                "Loading Demucs model=%s on %s (%s), segment=%s",
+                model,
+                device,
+                gpu_name,
+                segment,
+            )
         else:
-            logger.info("Loading Demucs model=%s on %s (cuda_available=%s)", model, device, cuda_available)
-        _separator = demucs.api.Separator(model=model, device=device, progress=False)
+            logger.info(
+                "Loading Demucs model=%s on %s (cuda_available=%s), segment=%s",
+                model,
+                device,
+                cuda_available,
+                segment,
+            )
+        _separator = demucs.api.Separator(
+            model=model,
+            device=device,
+            segment=segment,
+            progress=False,
+        )
         _separator_key = key
 
     return _separator
@@ -91,6 +121,7 @@ def separate_file(
     out_dir: str | Path,
     model: str,
     device: str,
+    segment: int | None = None,
     on_progress: Callable[[int], None] | None = None,
     min_progress_step: int = 3,
 ) -> list[str]:
@@ -103,7 +134,7 @@ def separate_file(
         raise FileNotFoundError(f"Input file not found: {in_file}")
     target_dir.mkdir(parents=True, exist_ok=True)
 
-    sep = get_separator(model=model, device=device)
+    sep = get_separator(model=model, device=device, segment=segment)
     tracker = ProgressTracker(on_progress=on_progress, min_step=min_progress_step)
     sep.update_parameter(callback=tracker, callback_arg={})
 
