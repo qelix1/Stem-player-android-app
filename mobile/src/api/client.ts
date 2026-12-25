@@ -59,9 +59,9 @@ export function getDefaultApiBaseUrl(platformOS: string = "android"): string {
     : "http://localhost:8000";
 }
 
-async function parseErrorDetail(response: Response): Promise<string> {
+function extractErrorDetailFromText(status: number, text: string): string {
   try {
-    const data = (await response.json()) as { detail?: unknown };
+    const data = JSON.parse(text) as { detail?: unknown };
     if (typeof data?.detail === "string") {
       return data.detail;
     }
@@ -71,7 +71,15 @@ async function parseErrorDetail(response: Response): Promise<string> {
   } catch {
     // Тело не JSON — вернём статус
   }
-  return `HTTP ${response.status}`;
+  return `HTTP ${status}`;
+}
+
+async function parseErrorDetail(response: Response): Promise<string> {
+  try {
+    return extractErrorDetailFromText(response.status, await response.text());
+  } catch {
+    return `HTTP ${response.status}`;
+  }
 }
 
 export async function checkHealth(baseUrl: string): Promise<boolean> {
@@ -86,35 +94,60 @@ export async function checkHealth(baseUrl: string): Promise<boolean> {
   }
 }
 
-export async function createJob(
+/**
+ * Загружает аудиофайл через XMLHttpRequest: в Expo SDK 58+ глобальный expo/fetch
+ * не поддерживает React Native-части FormData с `{ uri, name, type }`,
+ * тогда как XHR отправляет их потоково через нативный OkHttp.
+ */
+export function createJob(
   baseUrl: string,
   asset: UploadAsset
 ): Promise<JobCreated> {
   const url = `${normalizeBaseUrl(baseUrl)}/api/v1/jobs`;
   const form = new FormData();
-  // В React Native файл в FormData передаётся объектом { uri, name, type }.
-  // Заголовок Content-Type не ставим вручную — boundary fetch добавит сам.
   form.append("file", {
     uri: asset.uri,
     name: asset.name,
     type: asset.mimeType ?? "audio/mpeg",
   } as unknown as Blob);
 
-  let response: Response;
-  try {
-    response = await fetch(url, {
-      method: "POST",
-      body: form,
-    });
-  } catch {
-    throw new NetworkError("Не удалось отправить файл: нет связи с сервером");
-  }
+  return new Promise<JobCreated>((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open("POST", url);
 
-  if (!response.ok) {
-    throw new ApiError(response.status, await parseErrorDetail(response));
-  }
+    xhr.onload = () => {
+      const responseText = typeof xhr.responseText === "string" ? xhr.responseText : "";
+      if (xhr.status >= 200 && xhr.status < 300) {
+        try {
+          resolve(JSON.parse(responseText) as JobCreated);
+        } catch {
+          reject(new ApiError(xhr.status, "Некорректный JSON-ответ сервера"));
+        }
+      } else {
+        reject(
+          new ApiError(
+            xhr.status,
+            extractErrorDetailFromText(xhr.status, responseText)
+          )
+        );
+      }
+    };
 
-  return (await response.json()) as JobCreated;
+    xhr.onerror = () => {
+      reject(new NetworkError("Не удалось отправить файл: нет связи с сервером"));
+    };
+
+    xhr.ontimeout = () => {
+      reject(new NetworkError("Превышено время ожидания отправки файла"));
+    };
+
+    try {
+      xhr.send(form);
+    } catch (err) {
+      const detail = err instanceof Error ? err.message : String(err);
+      reject(new NetworkError(`Ошибка отправки файла: ${detail}`));
+    }
+  });
 }
 
 export async function getJob(
@@ -131,7 +164,10 @@ export async function getJob(
     if (err instanceof Error && err.name === "AbortError") {
       throw err;
     }
-    throw new NetworkError("Нет связи с сервером");
+    const detail = err instanceof Error ? err.message : "";
+    throw new NetworkError(
+      detail ? `Нет связи с сервером (${detail})` : "Нет связи с сервером"
+    );
   }
 
   if (!response.ok) {
