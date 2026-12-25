@@ -2,9 +2,20 @@
 !/*/
 !/README.md
 !/.gitignore
+!/NOTES.md
+!/.env.example
+!/docker-compose.yml
+!/docker-compose.gpu.yml
 
+.omp/
+.venv/
 scratch/
 separated/
+backend/data/
+.env
+**/.env
 
 __pycache__/
 *.pyc
+.pytest_cache/
+node_modules/

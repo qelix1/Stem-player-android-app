@@ -9,7 +9,6 @@ class Settings(BaseSettings):
     max_upload_mb: int = 50
     demucs_model: str = "htdemucs"
     demucs_device: str = "cpu"     # на машине без GPU в .env поставьте cpu
-    # TODO: allowed_extensions, max_duration_sec
     allowed_extensions: list[str] = [".mp3", ".wav", ".flac", ".m4a"]
     max_duration_sec: int = 600
 
